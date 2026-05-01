@@ -1,0 +1,15 @@
+[package]
+name = "ruby-rbs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Drop-in API shim that re-exports the rbs-parse MVP under the `ruby_rbs::node` path used by the FFI-backed ruby-rbs 0.3 crate."
+
+[dependencies]
+rbs-parse = { path = "../rbs-parse", version = "0.1.0" }
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "rbs-parse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Pure-Rust MVP parser for the RBS Ruby type-signature grammar (corpus-scoped subset)."
+
+[lints]
+workspace = true
