@@ -201,6 +201,16 @@ impl Parser {
     fn parse_method_def(&mut self) -> Result<MethodDef, String> {
         self.expect(&Token::Def, "`def`")?;
         let name = self.parse_method_name()?;
+        // The FFI ruby-rbs crate exposes the bare method name (e.g.
+        // `pluralize`) and distinguishes singleton-vs-instance via a
+        // separate `kind()` API. We follow the same convention so
+        // downstream lookup by Ruby method name matches. The `self.`
+        // distinction is dropped (not yet surfaced); tracking it can
+        // be added later if a consumer needs it.
+        let name = name
+            .strip_prefix("self.")
+            .map(|s| s.to_string())
+            .unwrap_or(name);
         self.expect(&Token::Colon, "`:` after method name")?;
         let mut overloads = vec![MethodOverload {
             method_type: self.parse_method_type()?,

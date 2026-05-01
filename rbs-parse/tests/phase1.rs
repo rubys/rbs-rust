@@ -143,7 +143,7 @@ fn collect_method_names(src: &str) -> Vec<String> {
 #[test]
 fn inflector_corpus_parses_and_walks() {
     walk_all(INFLECTOR);
-    assert_eq!(collect_method_names(INFLECTOR), vec!["self.pluralize"]);
+    assert_eq!(collect_method_names(INFLECTOR), vec!["pluralize"]);
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn router_corpus_parses_and_walks() {
     walk_all(ROUTER);
     assert_eq!(
         collect_method_names(ROUTER),
-        vec!["self.match", "self.match_pattern"]
+        vec!["match", "match_pattern"]
     );
 }
 
@@ -161,15 +161,15 @@ fn route_helpers_corpus_parses_and_walks() {
     assert_eq!(
         collect_method_names(ROUTE_HELPERS),
         vec![
-            "self.articles_path",
-            "self.article_path",
-            "self.new_article_path",
-            "self.edit_article_path",
-            "self.article_comments_path",
-            "self.article_comment_path",
-            "self.new_article_comment_path",
-            "self.edit_article_comment_path",
-            "self.root_path",
+            "articles_path",
+            "article_path",
+            "new_article_path",
+            "edit_article_path",
+            "article_comments_path",
+            "article_comment_path",
+            "new_article_comment_path",
+            "edit_article_comment_path",
+            "root_path",
         ]
     );
 }

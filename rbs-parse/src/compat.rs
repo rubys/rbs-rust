@@ -29,6 +29,7 @@ pub fn parse(rbs_code: &str) -> Result<SignatureNode<'_>, String> {
 
 // ── Top-level handle ────────────────────────────────────────────────
 
+#[derive(Debug)]
 pub struct SignatureNode<'a> {
     inner: Box<ast::Document>,
     _marker: PhantomData<&'a ()>,
