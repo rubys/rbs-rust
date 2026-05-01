@@ -34,8 +34,12 @@ When upstream RBS gains wasm support, revert that one line.
 
 ## Status
 
-**Phase 2 (current).** All 13 RBS files in roundhouse's `runtime/ruby`
-corpus parse cleanly. Supported syntax:
+**MVP complete (phases 0–3).** All 13 RBS files in roundhouse's
+`runtime/ruby` corpus parse cleanly, the consumer's full test suite
+(511 tests across 30 binaries) passes against this crate, and both
+crates build for `wasm32-unknown-unknown` and `wasm32-wasip1`.
+
+Supported syntax:
 
 - Module / class / nested-class declarations, `class C < Super`
 - `def name:` / `def self.name:` headers, including:
@@ -54,9 +58,21 @@ corpus parse cleanly. Supported syntax:
 - `%a{...}` annotations attached to method definitions
 - `#` line comments and arbitrary newlines / multi-line param lists
 
-Remaining phase:
+### wasm verification
 
-- **Phase 3** — `wasm32-unknown-unknown` validation in the consumer.
+```sh
+cargo build --target wasm32-unknown-unknown
+cargo build --target wasm32-wasip1
+```
+
+Both succeed for `rbs-parse` and `ruby-rbs`. There are no C
+dependencies, no `unsafe`, and no platform-specific features —
+`#![forbid(unsafe_code)]` is enforced on every member crate.
+
+If your toolchain is split between Homebrew and rustup, make sure the
+cargo invocation uses rustup's toolchain (`rustup run stable cargo
+…` or `RUSTC=$(rustup which rustc) cargo …`); Homebrew's rustc does
+not ship the wasm `std`.
 
 ## Limitations
 
