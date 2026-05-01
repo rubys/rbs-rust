@@ -9,6 +9,24 @@ This crate exists so that downstream Rust applications which only need a
 small slice of RBS can build for `wasm32` targets — something the C
 parser does not currently support.
 
+## Motivation
+
+The FFI-backed `ruby-rbs` 0.3 crate links against the official C
+implementation and cannot be built for `wasm32`. An attempt to teach
+`ruby-rbs-sys` to cross-compile to `wasm32-wasip1` is documented at
+[ruby/rbs#2943](https://github.com/ruby/rbs/issues/2943): the C
+compile of vendored librbs to wasi works, but the bindgen step fails
+in three different ways across three libclang implementations
+(Apple's, Homebrew's, Ubuntu's), in a pattern that suggests a deeper
+bindgen-on-wasm interaction with forward-declared-then-typedefed
+structs. Resolving it likely needs maintainer guidance on RBS's side
+and possibly a minimal repro filed against `rust-bindgen`.
+
+Rather than wait, this crate sidesteps the FFI entirely by
+reimplementing the subset of RBS that the consumer actually needs in
+pure Rust. When upstream ships wasm support, the shim crate can be
+removed by reverting one `Cargo.toml` line.
+
 ## Crates
 
 This workspace ships two crates:
