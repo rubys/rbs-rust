@@ -11,6 +11,9 @@
 //!
 //! See `README.md` for the supported subset and current limitations.
 
+pub(crate) mod ast;
 pub mod compat;
+pub(crate) mod lexer;
+pub(crate) mod parser;
 
 pub use compat::parse;

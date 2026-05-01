@@ -34,20 +34,29 @@ When upstream RBS gains wasm support, revert that one line.
 
 ## Status
 
-**Phase 0 (current).** Workspace is wired up, the API surface is fully
-declared, and `parse()` returns an explanatory `Err` for every input.
-This locks the contract so the consumer can compile against the path
-dependency before any actual parsing lands.
+**Phase 1 (current).** Lexer, recursive-descent parser, and the borrowed
+compat layer are wired up. The parser handles the smallest corpus
+target (`inflector.rbs`, `action_dispatch/router.rbs`,
+`action_view/route_helpers.rbs`):
 
-Subsequent phases:
+- `module M ... end`, `class C ... end`, nested decls
+- `class C < Super` (clause consumed; not yet preserved on the AST)
+- `def name:` and `def self.name:` headers
+- A single overload, required-positional params (named or unnamed)
+- Multi-line parameter lists
+- Bare class types (`Integer`), generics (`Array[T]`, `Hash[K, V]`),
+  keyword types (`bool` / `nil` / `void` / `untyped`)
+- Postfix `T?` (optional)
+- `#` line comments
 
-- **Phase 1** — minimal parser: class/module nesting, `def name: (T, T)
-  -> T`, bare class types, generics (`Array[T]`, `Hash[K, V]`), the
-  `bool`/`nil`/`void`/`untyped` keyword types.
-- **Phase 2** — full corpus support: singleton methods (`def self.foo`),
-  optional/rest/keyword/rest-keyword params, `?T` / `T | U` / tuples,
-  `include`, `%a{abstract}` annotations, method overloads, block
-  signatures, inheritance via `<`.
+Anything outside that subset still produces an `Err`.
+
+Remaining phases:
+
+- **Phase 2** — full corpus support: optional/rest/keyword/rest-keyword
+  params, `T | U` unions, `[A, B]` tuples, `include`, `%a{abstract}`
+  annotations, method overloads, block signatures, special method
+  names (`[]`, `[]=`, `name=`), preserving the `< Super` clause.
 - **Phase 3** — `wasm32-unknown-unknown` validation in the consumer.
 
 ## Limitations

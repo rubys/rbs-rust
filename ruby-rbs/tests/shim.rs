@@ -4,11 +4,12 @@ use ruby_rbs::node::{Node, parse};
 
 #[test]
 fn parse_is_reachable_under_ruby_rbs_node() {
-    let err = match parse("class Foo end") {
-        Ok(_) => panic!("Phase 0 stub should error"),
-        Err(e) => e,
+    let sig = match parse("class Foo\nend\n") {
+        Ok(s) => s,
+        Err(e) => panic!("expected parse to succeed: {e}"),
     };
-    assert!(!err.is_empty());
+    let count = sig.declarations().iter().count();
+    assert_eq!(count, 1);
 }
 
 /// Compile-only: the `Node` enum must be reachable via the shim path.
