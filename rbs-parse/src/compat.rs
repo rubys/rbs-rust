@@ -322,9 +322,14 @@ impl<'a> MethodTypeNode<'a> {
         })
     }
     pub fn block(&self) -> Option<Node<'a>> {
-        // Phase 2 will replace this with a real block node once block
-        // signatures are parsed.
-        None
+        // Block signatures are exposed as `Node::FunctionType`. The
+        // FFI crate distinguishes block nodes from function-type
+        // nodes, but the only consumer (roundhouse) inspects presence
+        // only — see `roundhouse/src/rbs.rs:397`.
+        self.data
+            .block
+            .as_ref()
+            .map(|ft| Node::FunctionType(FunctionTypeNode { data: ft }))
     }
 }
 

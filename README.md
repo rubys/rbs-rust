@@ -34,29 +34,28 @@ When upstream RBS gains wasm support, revert that one line.
 
 ## Status
 
-**Phase 1 (current).** Lexer, recursive-descent parser, and the borrowed
-compat layer are wired up. The parser handles the smallest corpus
-target (`inflector.rbs`, `action_dispatch/router.rbs`,
-`action_view/route_helpers.rbs`):
+**Phase 2 (current).** All 13 RBS files in roundhouse's `runtime/ruby`
+corpus parse cleanly. Supported syntax:
 
-- `module M ... end`, `class C ... end`, nested decls
-- `class C < Super` (clause consumed; not yet preserved on the AST)
-- `def name:` and `def self.name:` headers
-- A single overload, required-positional params (named or unnamed)
-- Multi-line parameter lists
-- Bare class types (`Integer`), generics (`Array[T]`, `Hash[K, V]`),
-  keyword types (`bool` / `nil` / `void` / `untyped`)
-- Postfix `T?` (optional)
-- `#` line comments
+- Module / class / nested-class declarations, `class C < Super`
+- `def name:` / `def self.name:` headers, including:
+  - operator names (`==`, `[]`, `[]=`)
+  - `?` / `!` / `=` suffixes (`valid?`, `save!`, `name=`)
+- All seven RBS parameter shapes:
+  - required / optional / rest positional (named or unnamed)
+  - required / optional / rest keyword
+- Multiple overloads (`(...) -> T | (...) -> U`)
+- Block signatures (`{ (...) -> R }`) — full body is parsed; presence
+  is exposed through the compat layer
+- Type expressions: bare classes, generics (`Array[T]`, `Hash[K, V]`),
+  optionals (`T?`), unions (`T | U`), tuples (`[A, B]`), and the
+  `bool` / `nil` / `void` / `untyped` keyword types
+- `include CONST` members
+- `%a{...}` annotations attached to method definitions
+- `#` line comments and arbitrary newlines / multi-line param lists
 
-Anything outside that subset still produces an `Err`.
+Remaining phase:
 
-Remaining phases:
-
-- **Phase 2** — full corpus support: optional/rest/keyword/rest-keyword
-  params, `T | U` unions, `[A, B]` tuples, `include`, `%a{abstract}`
-  annotations, method overloads, block signatures, special method
-  names (`[]`, `[]=`, `name=`), preserving the `< Super` clause.
 - **Phase 3** — `wasm32-unknown-unknown` validation in the consumer.
 
 ## Limitations
@@ -75,9 +74,12 @@ input is expected to produce an `Err`, not a silent skip:
 - Proc types (`^(...) -> T`)
 - Record types (`{ k: T }`)
 - Intersection types (`A & B`)
-- Literal types beyond `nil` (e.g. `1`, `"hello"`, `:sym`, `true`)
-- `top` / `bot`
+- Literal types (e.g. `1`, `"hello"`, `:sym`, `true`)
+- `top` / `bot` / `self` / `instance` / `class` base types
+- Qualified names (`A::B::C`)
 - Source location tracking, sub-location ranges, the visitor framework
+- Block signatures expose only presence (`block().is_some()`); the
+  inner block params and return type are parsed but not surfaced
 - The `AttrIvarName`, `AttributeKind`, `AttributeVisibility`,
   `MethodDefinitionKind`, `AliasKind`, `TypeParamVariance` enums
 

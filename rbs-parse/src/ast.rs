@@ -2,9 +2,9 @@
 //! wrappers.
 //!
 //! The shape is deliberately flat. Variants the MVP does not parse
-//! (interface declarations, proc/record/etc. types) are still declared
-//! so the compat layer can name them in match arms — they will simply
-//! never be constructed by the current parser.
+//! (proc/record/etc. types) are still declared so the compat layer can
+//! name them in match arms — they will simply never be constructed by
+//! the current parser.
 //!
 //! [`compat`]: crate::compat
 
@@ -17,7 +17,7 @@ pub(crate) struct Document {
 pub(crate) enum Decl {
     Class(ClassDecl),
     Module(ModuleDecl),
-    /// Reserved; not produced by the Phase 1 parser.
+    /// Reserved; not produced by the parser.
     #[allow(dead_code)]
     Interface(InterfaceDecl),
 }
@@ -25,6 +25,11 @@ pub(crate) enum Decl {
 #[derive(Debug)]
 pub(crate) struct ClassDecl {
     pub name: String,
+    /// `class C < Super` — preserved for AST integrity, not yet
+    /// surfaced through the compat layer (roundhouse does not call a
+    /// super_class accessor).
+    #[allow(dead_code)]
+    pub super_class: Option<String>,
     pub members: Vec<Member>,
 }
 
@@ -43,23 +48,19 @@ pub(crate) struct InterfaceDecl {
 
 #[derive(Debug)]
 pub(crate) enum Member {
-    /// Nested class declaration.
     Class(ClassDecl),
-    /// Nested module declaration.
     Module(ModuleDecl),
-    /// Nested interface declaration. Reserved.
+    /// Reserved; not produced by the parser.
     #[allow(dead_code)]
     Interface(InterfaceDecl),
     MethodDef(MethodDef),
-    /// Reserved; not produced by the Phase 1 parser.
-    #[allow(dead_code)]
     Include(Include),
 }
 
 #[derive(Debug)]
 pub(crate) struct MethodDef {
-    /// Stored verbatim — `"foo"` for instance methods, `"self.foo"` for
-    /// singleton methods.
+    /// Stored verbatim — `"foo"`, `"self.foo"`, `"[]="`, `"name="`,
+    /// `"=="`, `"valid?"`, etc.
     pub name: String,
     pub annotations: Vec<Annotation>,
     pub overloads: Vec<MethodOverload>,
@@ -73,10 +74,10 @@ pub(crate) struct MethodOverload {
 #[derive(Debug)]
 pub(crate) struct MethodType {
     pub function_type: FunctionType,
-    /// Phase 2 will store a real block signature; Phase 1 only records
-    /// presence.
-    #[allow(dead_code)]
-    pub block: Option<()>,
+    /// `Some(_)` when a `{ (...) -> T }` block was present. The block
+    /// body's params and return are parsed and stored, though the
+    /// only consumer (roundhouse) inspects only presence.
+    pub block: Option<FunctionType>,
 }
 
 #[derive(Debug, Default)]
@@ -98,20 +99,17 @@ pub(crate) struct FunctionParam {
 }
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub(crate) struct KeywordParam {
     pub key: String,
     pub param: FunctionParam,
 }
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub(crate) struct Include {
     pub name: String,
 }
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub(crate) struct Annotation {
     pub string: String,
 }
@@ -124,10 +122,7 @@ pub(crate) enum Type {
     #[default]
     Void,
     Any,
-    #[allow(dead_code)]
     Optional(Box<Type>),
-    #[allow(dead_code)]
     Union(Vec<Type>),
-    #[allow(dead_code)]
     Tuple(Vec<Type>),
 }

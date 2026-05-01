@@ -304,10 +304,4 @@ fn unbalanced_generic_args_errors() {
     assert!(!e.is_empty());
 }
 
-#[test]
-fn unsupported_keyword_param_errors_or_skips_for_phase1() {
-    // Phase 1 does not parse `?k: T`. The parser should error rather
-    // than silently accept it.
-    let e = err("module M\n  def f: (?key: Integer) -> void\nend\n");
-    assert!(!e.is_empty(), "expected a parse error: got Ok");
-}
+// (`?k: T` is supported as of Phase 2 — see phase2.rs.)

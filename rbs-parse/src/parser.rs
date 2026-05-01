@@ -1,23 +1,50 @@
-//! Recursive-descent parser for the Phase 1 RBS subset.
+//! Recursive-descent parser for the Phase 2 RBS subset.
 //!
 //! Grammar (informal):
 //!
 //! ```text
-//! document     := decl*
-//! decl         := module_decl | class_decl
-//! module_decl  := MODULE UIdent member* END
-//! class_decl   := CLASS UIdent member* END
-//! member       := decl | method_def
-//! method_def   := DEF method_name COLON method_type
-//! method_name  := SELF DOT LIdent | LIdent
-//! method_type  := LParen params? RParen Arrow type
-//! params       := param (Comma param)*
-//! param        := type LIdent?
-//! type         := atomic_type Question?
-//! atomic_type  := keyword_type | UIdent generic_args?
-//! generic_args := LBracket type (Comma type)* RBracket
-//! keyword_type := BOOL | NIL | VOID | UNTYPED
+//! document      := decl*
+//! decl          := module_decl | class_decl
+//! module_decl   := MODULE UIdent member* END
+//! class_decl    := CLASS UIdent (LT UIdent)? member* END
+//! member        := decl | include_member | annotated_method | method_def
+//! include_member := INCLUDE UIdent
+//! annotated_method := annotation+ method_def
+//! annotation    := PercentA LBrace LIdent RBrace
+//! method_def    := DEF method_name COLON method_types
+//! method_name   := (SELF DOT)? raw_name
+//! raw_name      := LBRACKET RBRACKET (EQ)?
+//!                | EQ EQ
+//!                | LIdent (QUESTION | BANG | EQ)?
+//! method_types  := method_type (PIPE method_type)*
+//! method_type   := (LPAREN params? RPAREN)? block? ARROW type
+//! block         := LBRACE LPAREN params? RPAREN ARROW type RBRACE
+//! params        := param (COMMA param)*
+//! param         := opt_kw | rest_kw | req_kw | opt_pos | rest_pos | req_pos
+//! opt_kw        := QUESTION LIdent COLON type_or_union [LIdent]
+//! req_kw        := LIdent COLON type_or_union [LIdent]
+//! rest_kw       := STARSTAR type_or_union [LIdent]
+//! opt_pos       := QUESTION type_or_union [LIdent]
+//! rest_pos      := STAR type_or_union [LIdent]
+//! req_pos       := type_or_union [LIdent]
+//! type_or_union := type ((PIPE !LPAREN) type)*
+//! type          := atomic (QUESTION)?
+//! atomic        := keyword_type | UIdent generic_args? | tuple
+//! generic_args  := LBRACKET type_or_union (COMMA type_or_union)* RBRACKET
+//! tuple         := LBRACKET (type_or_union (COMMA type_or_union)*)? RBRACKET
+//! keyword_type  := BOOL | NIL | VOID | UNTYPED
 //! ```
+//!
+//! Disambiguations:
+//!
+//! * `?` LIdent `:` → optional keyword; otherwise `?` … is an optional
+//!   positional.
+//! * LIdent `:` (at param start) → required keyword; otherwise the
+//!   required-positional path expects a UIdent type.
+//! * In `type_or_union`, a `|` followed by `(` is a method-overload
+//!   boundary, not a union extension. This lets `() -> A | (B) -> C`
+//!   parse as two overloads while `(A | B) -> C` and `() -> A | B`
+//!   parse with unions.
 
 use crate::ast::*;
 use crate::lexer::{Spanned, Token};
@@ -36,6 +63,15 @@ struct Parser {
     pos: usize,
 }
 
+enum ParamSlot {
+    Required(FunctionParam),
+    Optional(FunctionParam),
+    RestPos(FunctionParam),
+    RequiredKw(KeywordParam),
+    OptionalKw(KeywordParam),
+    RestKw(FunctionParam),
+}
+
 impl Parser {
     fn at_eof(&self) -> bool {
         self.pos >= self.tokens.len()
@@ -43,6 +79,10 @@ impl Parser {
 
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos).map(|s| &s.token)
+    }
+
+    fn peek_n(&self, n: usize) -> Option<&Token> {
+        self.tokens.get(self.pos + n).map(|s| &s.token)
     }
 
     fn bump(&mut self) -> Option<Token> {
@@ -88,15 +128,18 @@ impl Parser {
     fn parse_class(&mut self) -> Result<ClassDecl, String> {
         self.expect(&Token::Class, "`class`")?;
         let name = self.expect_uident("class name")?;
-        // `class C < Super` — superclass clause is parsed and discarded
-        // for now (Phase 2 will preserve it). Only present so the
-        // common pattern in the corpus does not error.
-        if matches!(self.peek(), Some(Token::Lt)) {
+        let super_class = if matches!(self.peek(), Some(Token::Lt)) {
             self.bump();
-            self.expect_uident("superclass name")?;
-        }
+            Some(self.expect_uident("superclass name")?)
+        } else {
+            None
+        };
         let members = self.parse_members_until_end()?;
-        Ok(ClassDecl { name, members })
+        Ok(ClassDecl {
+            name,
+            super_class,
+            members,
+        })
     }
 
     fn parse_members_until_end(&mut self) -> Result<Vec<Member>, String> {
@@ -109,6 +152,24 @@ impl Parser {
                 }
                 Some(Token::Module) => out.push(Member::Module(self.parse_module()?)),
                 Some(Token::Class) => out.push(Member::Class(self.parse_class()?)),
+                Some(Token::Include) => out.push(Member::Include(self.parse_include()?)),
+                Some(Token::PercentA) => {
+                    let mut annotations = Vec::new();
+                    while matches!(self.peek(), Some(Token::PercentA)) {
+                        annotations.push(self.parse_annotation()?);
+                    }
+                    if !matches!(self.peek(), Some(Token::Def)) {
+                        return Err(format!(
+                            "expected `def` after annotations, got {}",
+                            self.peek()
+                                .map(describe)
+                                .unwrap_or_else(|| "end of input".to_string())
+                        ));
+                    }
+                    let mut md = self.parse_method_def()?;
+                    md.annotations = annotations;
+                    out.push(Member::MethodDef(md));
+                }
                 Some(Token::Def) => out.push(Member::MethodDef(self.parse_method_def()?)),
                 Some(t) => {
                     return Err(format!(
@@ -121,79 +182,254 @@ impl Parser {
         }
     }
 
+    fn parse_include(&mut self) -> Result<Include, String> {
+        self.expect(&Token::Include, "`include`")?;
+        let name = self.expect_uident("included name")?;
+        Ok(Include { name })
+    }
+
+    fn parse_annotation(&mut self) -> Result<Annotation, String> {
+        self.expect(&Token::PercentA, "`%a`")?;
+        self.expect(&Token::LBrace, "`{` after `%a`")?;
+        let body = self.expect_lident("annotation text")?;
+        self.expect(&Token::RBrace, "`}` after annotation text")?;
+        Ok(Annotation { string: body })
+    }
+
     // ── method definition ───────────────────────────────────────────
 
     fn parse_method_def(&mut self) -> Result<MethodDef, String> {
         self.expect(&Token::Def, "`def`")?;
         let name = self.parse_method_name()?;
         self.expect(&Token::Colon, "`:` after method name")?;
-        let method_type = self.parse_method_type()?;
+        let mut overloads = vec![MethodOverload {
+            method_type: self.parse_method_type()?,
+        }];
+        while matches!(self.peek(), Some(Token::Pipe)) {
+            self.bump();
+            overloads.push(MethodOverload {
+                method_type: self.parse_method_type()?,
+            });
+        }
         Ok(MethodDef {
             name,
             annotations: Vec::new(),
-            overloads: vec![MethodOverload { method_type }],
+            overloads,
         })
     }
 
     fn parse_method_name(&mut self) -> Result<String, String> {
-        match self.peek() {
-            Some(Token::Self_) => {
+        let prefix = if matches!(self.peek(), Some(Token::Self_)) {
+            self.bump();
+            self.expect(&Token::Dot, "`.` after `self`")?;
+            "self."
+        } else {
+            ""
+        };
+
+        let raw = match self.peek() {
+            Some(Token::LBracket) => {
                 self.bump();
-                self.expect(&Token::Dot, "`.` after `self`")?;
-                let n = self.expect_lident("method name")?;
-                Ok(format!("self.{n}"))
+                self.expect(&Token::RBracket, "`]`")?;
+                if matches!(self.peek(), Some(Token::Eq)) {
+                    self.bump();
+                    "[]=".to_string()
+                } else {
+                    "[]".to_string()
+                }
             }
-            Some(Token::LIdent(_)) => self.expect_lident("method name"),
-            Some(t) => Err(format!("expected method name, got {}", describe(t))),
-            None => Err("expected method name, got end of input".to_string()),
-        }
+            Some(Token::Eq) => {
+                self.bump();
+                self.expect(&Token::Eq, "`=` to complete `==`")?;
+                "==".to_string()
+            }
+            Some(Token::LIdent(_)) => {
+                let base = self.expect_lident("method name")?;
+                match self.peek() {
+                    Some(Token::Question) => {
+                        self.bump();
+                        format!("{base}?")
+                    }
+                    Some(Token::Bang) => {
+                        self.bump();
+                        format!("{base}!")
+                    }
+                    Some(Token::Eq) => {
+                        self.bump();
+                        format!("{base}=")
+                    }
+                    _ => base,
+                }
+            }
+            Some(t) => return Err(format!("expected method name, got {}", describe(t))),
+            None => return Err("expected method name, got end of input".to_string()),
+        };
+
+        Ok(format!("{prefix}{raw}"))
     }
 
     fn parse_method_type(&mut self) -> Result<MethodType, String> {
-        let function_type = self.parse_function_type()?;
-        Ok(MethodType {
-            function_type,
-            block: None,
-        })
-    }
+        let mut function_type = FunctionType::default();
 
-    fn parse_function_type(&mut self) -> Result<FunctionType, String> {
-        self.expect(&Token::LParen, "`(`")?;
-        let mut required_positionals = Vec::new();
-        if !matches!(self.peek(), Some(Token::RParen)) {
-            required_positionals.push(self.parse_function_param()?);
-            while matches!(self.peek(), Some(Token::Comma)) {
-                self.bump();
-                required_positionals.push(self.parse_function_param()?);
-            }
-        }
-        self.expect(&Token::RParen, "`)`")?;
-        self.expect(&Token::Arrow, "`->`")?;
-        let return_type = self.parse_type()?;
-        Ok(FunctionType {
-            required_positionals,
-            return_type,
-            ..FunctionType::default()
-        })
-    }
-
-    fn parse_function_param(&mut self) -> Result<FunctionParam, String> {
-        let r#type = self.parse_type()?;
-        let name = if let Some(Token::LIdent(n)) = self.peek() {
-            let n = n.clone();
+        if matches!(self.peek(), Some(Token::LParen)) {
             self.bump();
-            Some(n)
+            self.parse_params_into(&mut function_type)?;
+            self.expect(&Token::RParen, "`)`")?;
+        }
+
+        let block = if matches!(self.peek(), Some(Token::LBrace)) {
+            self.bump();
+            self.expect(&Token::LParen, "`(` to start block params")?;
+            let mut block_ft = FunctionType::default();
+            self.parse_params_into(&mut block_ft)?;
+            self.expect(&Token::RParen, "`)` to close block params")?;
+            self.expect(&Token::Arrow, "`->` in block signature")?;
+            block_ft.return_type = self.parse_type_or_union()?;
+            self.expect(&Token::RBrace, "`}` to close block")?;
+            Some(block_ft)
         } else {
             None
         };
-        Ok(FunctionParam { name, r#type })
+
+        self.expect(&Token::Arrow, "`->`")?;
+        function_type.return_type = self.parse_type_or_union()?;
+        Ok(MethodType {
+            function_type,
+            block,
+        })
+    }
+
+    fn parse_params_into(&mut self, ft: &mut FunctionType) -> Result<(), String> {
+        if matches!(self.peek(), Some(Token::RParen)) {
+            return Ok(());
+        }
+        loop {
+            let slot = self.parse_param()?;
+            match slot {
+                ParamSlot::Required(p) => {
+                    if ft.rest_positionals.is_some() {
+                        ft.trailing_positionals.push(p);
+                    } else {
+                        ft.required_positionals.push(p);
+                    }
+                }
+                ParamSlot::Optional(p) => ft.optional_positionals.push(p),
+                ParamSlot::RestPos(p) => {
+                    if ft.rest_positionals.is_some() {
+                        return Err("multiple `*` rest positional parameters".to_string());
+                    }
+                    ft.rest_positionals = Some(p);
+                }
+                ParamSlot::RequiredKw(kw) => ft.required_keywords.push(kw),
+                ParamSlot::OptionalKw(kw) => ft.optional_keywords.push(kw),
+                ParamSlot::RestKw(p) => {
+                    if ft.rest_keywords.is_some() {
+                        return Err("multiple `**` rest keyword parameters".to_string());
+                    }
+                    ft.rest_keywords = Some(p);
+                }
+            }
+            if matches!(self.peek(), Some(Token::Comma)) {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_param(&mut self) -> Result<ParamSlot, String> {
+        match self.peek() {
+            Some(Token::Question) => {
+                // `?` LIdent `:` → optional keyword
+                if matches!(self.peek_n(1), Some(Token::LIdent(_)))
+                    && matches!(self.peek_n(2), Some(Token::Colon))
+                {
+                    self.bump();
+                    let key = self.expect_lident("keyword name")?;
+                    self.expect(&Token::Colon, "`:` after keyword name")?;
+                    let r#type = self.parse_type_or_union()?;
+                    let name = self.maybe_lident();
+                    Ok(ParamSlot::OptionalKw(KeywordParam {
+                        key,
+                        param: FunctionParam { name, r#type },
+                    }))
+                } else {
+                    self.bump();
+                    let r#type = self.parse_type_or_union()?;
+                    let name = self.maybe_lident();
+                    Ok(ParamSlot::Optional(FunctionParam { name, r#type }))
+                }
+            }
+            Some(Token::Star) => {
+                self.bump();
+                let r#type = self.parse_type_or_union()?;
+                let name = self.maybe_lident();
+                Ok(ParamSlot::RestPos(FunctionParam { name, r#type }))
+            }
+            Some(Token::StarStar) => {
+                self.bump();
+                let r#type = self.parse_type_or_union()?;
+                let name = self.maybe_lident();
+                Ok(ParamSlot::RestKw(FunctionParam { name, r#type }))
+            }
+            Some(Token::LIdent(_)) if matches!(self.peek_n(1), Some(Token::Colon)) => {
+                let key = self.expect_lident("keyword name")?;
+                self.expect(&Token::Colon, "`:`")?;
+                let r#type = self.parse_type_or_union()?;
+                let name = self.maybe_lident();
+                Ok(ParamSlot::RequiredKw(KeywordParam {
+                    key,
+                    param: FunctionParam { name, r#type },
+                }))
+            }
+            _ => {
+                let r#type = self.parse_type_or_union()?;
+                let name = self.maybe_lident();
+                Ok(ParamSlot::Required(FunctionParam { name, r#type }))
+            }
+        }
+    }
+
+    fn maybe_lident(&mut self) -> Option<String> {
+        if let Some(Token::LIdent(s)) = self.peek() {
+            let s = s.clone();
+            self.bump();
+            Some(s)
+        } else {
+            None
+        }
     }
 
     // ── types ───────────────────────────────────────────────────────
 
+    fn parse_type_or_union(&mut self) -> Result<Type, String> {
+        let mut t = self.parse_type()?;
+        loop {
+            if !matches!(self.peek(), Some(Token::Pipe)) {
+                break;
+            }
+            // A `|` followed by `(` is a method-overload boundary
+            // (handled at the outer `method_types` level), not a union
+            // extension.
+            if matches!(self.peek_n(1), Some(Token::LParen)) {
+                break;
+            }
+            self.bump();
+            let next = self.parse_type()?;
+            t = match t {
+                Type::Union(mut variants) => {
+                    variants.push(next);
+                    Type::Union(variants)
+                }
+                other => Type::Union(vec![other, next]),
+            };
+        }
+        Ok(t)
+    }
+
     fn parse_type(&mut self) -> Result<Type, String> {
         let mut t = self.parse_atomic_type()?;
-        // Postfix `?` — wrap in Optional. Not chained: `T??` is invalid.
         if matches!(self.peek(), Some(Token::Question)) {
             self.bump();
             t = Type::Optional(Box::new(t));
@@ -223,10 +459,10 @@ impl Parser {
                 let name = self.expect_uident("type name")?;
                 let args = if matches!(self.peek(), Some(Token::LBracket)) {
                     self.bump();
-                    let mut args = vec![self.parse_type()?];
+                    let mut args = vec![self.parse_type_or_union()?];
                     while matches!(self.peek(), Some(Token::Comma)) {
                         self.bump();
-                        args.push(self.parse_type()?);
+                        args.push(self.parse_type_or_union()?);
                     }
                     self.expect(&Token::RBracket, "`]`")?;
                     args
@@ -234,6 +470,19 @@ impl Parser {
                     Vec::new()
                 };
                 Ok(Type::ClassInstance { name, args })
+            }
+            Some(Token::LBracket) => {
+                self.bump();
+                let mut elems = Vec::new();
+                if !matches!(self.peek(), Some(Token::RBracket)) {
+                    elems.push(self.parse_type_or_union()?);
+                    while matches!(self.peek(), Some(Token::Comma)) {
+                        self.bump();
+                        elems.push(self.parse_type_or_union()?);
+                    }
+                }
+                self.expect(&Token::RBracket, "`]`")?;
+                Ok(Type::Tuple(elems))
             }
             Some(t) => Err(format!("expected type, got {}", describe(t))),
             None => Err("expected type, got end of input".to_string()),
@@ -279,9 +528,17 @@ fn describe(t: &Token) -> String {
         Token::RParen => "`)`".to_string(),
         Token::LBracket => "`[`".to_string(),
         Token::RBracket => "`]`".to_string(),
+        Token::LBrace => "`{`".to_string(),
+        Token::RBrace => "`}`".to_string(),
         Token::Lt => "`<`".to_string(),
         Token::Question => "`?`".to_string(),
         Token::Dot => "`.`".to_string(),
+        Token::Eq => "`=`".to_string(),
+        Token::Bang => "`!`".to_string(),
+        Token::Pipe => "`|`".to_string(),
+        Token::Star => "`*`".to_string(),
+        Token::StarStar => "`**`".to_string(),
+        Token::PercentA => "`%a`".to_string(),
         Token::LIdent(s) => format!("`{s}`"),
         Token::UIdent(s) => format!("`{s}`"),
     }

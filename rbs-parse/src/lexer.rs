@@ -1,4 +1,4 @@
-//! Tokenizer for the Phase 1 RBS subset.
+//! Tokenizer for the Phase 2 RBS subset.
 //!
 //! Whitespace, comments, and newlines are dropped — they carry no
 //! syntactic meaning in the subset we accept. Multi-line parameter
@@ -28,9 +28,18 @@ pub(crate) enum Token {
     RParen,
     LBracket,
     RBracket,
+    LBrace,
+    RBrace,
     Lt,
     Question,
     Dot,
+    Eq,
+    Bang,
+    Pipe,
+    Star,
+    StarStar,
+    /// The two-character `%a` annotation introducer.
+    PercentA,
 
     // Identifiers
     LIdent(String),
@@ -41,8 +50,7 @@ pub(crate) enum Token {
 pub(crate) struct Spanned {
     pub token: Token,
     /// Byte offset of the first character of the token in the input.
-    /// Phase 1 does not surface offsets in error messages; reserved
-    /// for Phase 2 diagnostics.
+    /// Reserved for richer diagnostics in later phases.
     #[allow(dead_code)]
     pub offset: usize,
 }
@@ -55,13 +63,11 @@ pub(crate) fn tokenize(src: &str) -> Result<Vec<Spanned>, String> {
     while i < bytes.len() {
         let b = bytes[i];
 
-        // Whitespace (including newlines).
         if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
             i += 1;
             continue;
         }
 
-        // Comments: `#` to end of line.
         if b == b'#' {
             while i < bytes.len() && bytes[i] != b'\n' {
                 i += 1;
@@ -71,10 +77,26 @@ pub(crate) fn tokenize(src: &str) -> Result<Vec<Spanned>, String> {
 
         let start = i;
 
-        // Multi-character punctuation.
+        // Two-character punctuation.
         if b == b'-' && bytes.get(i + 1) == Some(&b'>') {
             out.push(Spanned {
                 token: Token::Arrow,
+                offset: start,
+            });
+            i += 2;
+            continue;
+        }
+        if b == b'*' && bytes.get(i + 1) == Some(&b'*') {
+            out.push(Spanned {
+                token: Token::StarStar,
+                offset: start,
+            });
+            i += 2;
+            continue;
+        }
+        if b == b'%' && bytes.get(i + 1) == Some(&b'a') {
+            out.push(Spanned {
+                token: Token::PercentA,
                 offset: start,
             });
             i += 2;
@@ -89,9 +111,15 @@ pub(crate) fn tokenize(src: &str) -> Result<Vec<Spanned>, String> {
             b')' => Some(Token::RParen),
             b'[' => Some(Token::LBracket),
             b']' => Some(Token::RBracket),
+            b'{' => Some(Token::LBrace),
+            b'}' => Some(Token::RBrace),
             b'<' => Some(Token::Lt),
             b'?' => Some(Token::Question),
             b'.' => Some(Token::Dot),
+            b'=' => Some(Token::Eq),
+            b'!' => Some(Token::Bang),
+            b'|' => Some(Token::Pipe),
+            b'*' => Some(Token::Star),
             _ => None,
         };
         if let Some(t) = punct {
@@ -103,7 +131,6 @@ pub(crate) fn tokenize(src: &str) -> Result<Vec<Spanned>, String> {
             continue;
         }
 
-        // Identifier / keyword.
         if b.is_ascii_alphabetic() || b == b'_' {
             let mut j = i + 1;
             while j < bytes.len() {
@@ -176,8 +203,6 @@ mod tests {
 
     #[test]
     fn comments_run_to_eol() {
-        // The `class` keyword that follows the comment must still be
-        // emitted — comments do not eat the newline they end on.
         assert_eq!(toks("# hi there\nclass"), vec![Token::Class]);
     }
 
@@ -197,6 +222,42 @@ mod tests {
     #[test]
     fn arrow_is_two_chars() {
         assert_eq!(toks("->"), vec![Token::Arrow]);
+    }
+
+    #[test]
+    fn star_and_double_star() {
+        assert_eq!(
+            toks("* ** *"),
+            vec![Token::Star, Token::StarStar, Token::Star]
+        );
+    }
+
+    #[test]
+    fn pipe_and_bang_and_eq() {
+        assert_eq!(
+            toks("| ! ="),
+            vec![Token::Pipe, Token::Bang, Token::Eq]
+        );
+    }
+
+    #[test]
+    fn equals_pair_lexes_as_two_eq() {
+        // The parser reassembles `==` from two `Eq` tokens. This frees
+        // the lexer from tracking method-name vs assignment context.
+        assert_eq!(toks("=="), vec![Token::Eq, Token::Eq]);
+    }
+
+    #[test]
+    fn percent_a_introduces_annotation() {
+        assert_eq!(
+            toks("%a{abstract}"),
+            vec![
+                Token::PercentA,
+                Token::LBrace,
+                Token::LIdent("abstract".to_string()),
+                Token::RBrace,
+            ]
+        );
     }
 
     #[test]
